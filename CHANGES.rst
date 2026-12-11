@@ -8,6 +8,10 @@
 - Fix ``fsrecover`` skipping the intact transaction that follows a
   transaction whose data records could not be copied.
 
+- Fix ``POSKeyError`` in ``Connection._commit_savepoint`` when an object's
+  custom ``__setattr__`` accesses a persistent object created in a savepoint.
+  See `issue #402 <https://github.com/zopefoundation/ZODB/issues/402>`_.
+
 
 6.4 (2026-10-12)
 ================
