@@ -1011,8 +1011,6 @@ class Connection(ExportImport):
         """Commit all changes made in savepoints and begin 2-phase commit
         """
         src = self._savepoint_storage
-        self._storage = self._normal_storage
-        self._savepoint_storage = None
         try:
             self._log.debug("Committing savepoints of size %s", src.getSize())
             oids = sorted(src.index.keys())
@@ -1030,7 +1028,7 @@ class Connection(ExportImport):
                     obj._p_estimated_size = len(data)
                 if isinstance(self._reader.getGhost(data), Blob):
                     blobfilename = src.loadBlob(oid, serial)
-                    self._storage.storeBlob(
+                    self._normal_storage.storeBlob(
                         oid, serial, data, blobfilename,
                         '', transaction)
                     # we invalidate the object here in order to ensure
@@ -1039,10 +1037,13 @@ class Connection(ExportImport):
                     # to be reattached "cleanly"
                     self._cache.invalidate(oid)
                 else:
-                    self._storage.store(oid, serial, data, '', transaction)
+                    self._normal_storage.store(
+                        oid, serial, data, '', transaction)
 
                 self._readCurrent.pop(oid, None)  # same as in _store_objects()
         finally:
+            self._storage = self._normal_storage
+            self._savepoint_storage = None
             src.close()
 
     def _abort_savepoint(self):
