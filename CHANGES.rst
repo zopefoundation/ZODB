@@ -9,6 +9,9 @@
 
 - Drop support for Python 3.10.
 
+- Fix ``fsrecover`` skipping the intact transaction that follows a
+  transaction whose data records could not be copied.
+
 
 6.4 (2026-10-12)
 ================
