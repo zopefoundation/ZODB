@@ -115,9 +115,23 @@ class ExportImport:
         # IMPORTANT: This code should be consistent with the code in
         # serialize.py. It is currently out of date and doesn't handle
         # weak references.
+        source_ooid = None
 
         def persistent_load(ooid):
             """Remap a persistent id to a new ID and create a ghost for it."""
+
+            # Extended references (weak and multi-database) point to objects
+            # that are not included in the export. Keep them unchanged rather
+            # than allocating OIDs for objects whose records aren't imported.
+            if isinstance(ooid, list):
+                logger.warning(
+                    "Preserving extended reference %r in exported object "
+                    "record %r; the ZEXP does not include the target object "
+                    "or a Zope acquisition path",
+                    ooid,
+                    source_ooid,
+                )
+                return Ghost(ooid)
 
             klass = None
             if isinstance(ooid, tuple):
@@ -148,6 +162,7 @@ class ExportImport:
 
             # Extract header information
             ooid = header[:8]
+            source_ooid = ooid
             length = u64(header[8:16])
             data = f.read(length)
 

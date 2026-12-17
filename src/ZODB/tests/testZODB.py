@@ -120,6 +120,50 @@ class ZODBTests(ZODB.tests.util.TestCase):
     def testExportImportAborted(self):
         self.testExportImport(abort_it=True)
 
+    def testExportImportMultiDatabaseReference(self):
+        databases = {}
+        tm = transaction.TransactionManager()
+        db = ZODB.DB(
+            ZODB.MappingStorage.MappingStorage(),
+            databases=databases,
+            database_name='main',
+        )
+        other_db = ZODB.DB(
+            ZODB.MappingStorage.MappingStorage(),
+            databases=databases,
+            database_name='temporary',
+        )
+        conn = db.open(transaction_manager=tm)
+        try:
+            other_conn = conn.get_connection('temporary')
+            external = PersistentMapping({'value': 42})
+            other_conn.root()['external'] = external
+            tm.commit()
+
+            obj = PersistentMapping({'external': external})
+            conn.root()['obj'] = obj
+            tm.commit()
+
+            import tempfile
+            with tempfile.TemporaryFile(prefix="DUP") as f:
+                conn.exportFile(obj._p_oid, f)
+                f.seek(0)
+                with self.assertLogs('ZODB.ExportImport',
+                                     level='WARNING') as logs:
+                    imported = conn.importFile(f)
+                tm.commit()
+
+            self.assertIn("Preserving extended reference", logs.output[0])
+            self.assertIn("'temporary'", logs.output[0])
+            self.assertIn("Zope acquisition path", logs.output[0])
+            self.assertNotEqual(imported._p_oid, obj._p_oid)
+            self.assertIs(imported['external'], external)
+        finally:
+            tm.abort()
+            conn.close()
+            db.close()
+            other_db.close()
+
     def testResetCache(self):
         # The cache size after a reset should be 0.  Note that
         # _resetCache is not a public API, but the resetCaches()
