@@ -7,8 +7,8 @@
 
 - Nothing changed yet.
 
-- Fix handling of extended references in exported object records 
-  by preserving them and logging a warning when the target object 
+- Fix handling of extended references in exported object records
+  by preserving them and logging a warning when the target object
   is not included in the ZEXP.
 
 
