@@ -1104,6 +1104,40 @@ class _PlayPersistent(Persistent):
     __init__ = setValueWithSize
 
 
+class _SavepointChild(Persistent):
+    pass
+
+
+class _SavepointParent(Persistent):
+    def __setattr__(self, name, value):
+        if name == '_p_estimated_size' and 'child' in self.__dict__:
+            # Simulate a custom setter that accesses a persistent child
+            # while ZODB updates its internal size estimate.
+            self.__dict__['child']._p_activate()
+        super().__setattr__(name, value)
+
+
+class SavepointEstimatedSizeTests(ZODB.tests.util.TestCase):
+
+    def test_size_update_can_access_object_created_in_savepoint(self):
+        db = ZODB.DB(None, cache_size=1)
+        conn = db.open()
+        try:
+            root = conn.root()
+            root['parent'] = _SavepointParent()
+            transaction.commit()
+
+            parent = root['parent']
+            parent.child = _SavepointChild()
+            transaction.savepoint()
+            parent._p_activate()
+
+            transaction.commit()
+        finally:
+            transaction.abort()
+            db.close()
+
+
 class EstimatedSizeTests(ZODB.tests.util.TestCase):
     """check that size estimations are handled correctly."""
 
@@ -1441,6 +1475,7 @@ def test_suite():
     s.addTest(loadTestsFromTestCase(SetstateErrorLoggingTests))
     s.addTest(doctest.DocTestSuite())
     s.addTest(loadTestsFromTestCase(TestConnection))
+    s.addTest(loadTestsFromTestCase(SavepointEstimatedSizeTests))
     s.addTest(loadTestsFromTestCase(EstimatedSizeTests))
     s.addTest(loadTestsFromTestCase(InvalidationTests))
     return s
