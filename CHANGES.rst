@@ -5,9 +5,11 @@
 6.6 (unreleased)
 ================
 
-- Fix handling of extended references in exported object records
-  by preserving them and logging a warning when the target object
-  is not included in the ZEXP.
+- Fix handling of extended references in exported object records.
+  Weak references whose target is included in the ZEXP are remapped
+  to the imported copy. Multi-database references and weak references
+  to objects not included in the ZEXP are preserved unchanged and a
+  warning is logged once per exported object record.
 
 
 6.5 (2026-12-14)

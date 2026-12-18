@@ -11,10 +11,14 @@
 # FOR A PARTICULAR PURPOSE.
 #
 ##############################################################################
+import io
+import tempfile
+
 import transaction
 from BTrees.OOBTree import OOBTree
 from persistent import Persistent
 from persistent.mapping import PersistentMapping
+from persistent.wref import WeakRef
 
 import ZODB
 import ZODB.FileStorage
@@ -70,7 +74,6 @@ class ZODBTests(ZODB.tests.util.TestCase):
         ob = root['test']
         assert len(ob) > 10, 'Insufficient test data'
         try:
-            import tempfile
             with tempfile.TemporaryFile(prefix="DUP") as f:
                 ob._p_jar.exportFile(ob._p_oid, f)
                 assert f.tell() > 0, 'Did not export correctly'
@@ -144,7 +147,6 @@ class ZODBTests(ZODB.tests.util.TestCase):
             conn.root()['obj'] = obj
             tm.commit()
 
-            import tempfile
             with tempfile.TemporaryFile(prefix="DUP") as f:
                 conn.exportFile(obj._p_oid, f)
                 f.seek(0)
@@ -155,7 +157,6 @@ class ZODBTests(ZODB.tests.util.TestCase):
 
             self.assertIn("Preserving extended reference", logs.output[0])
             self.assertIn("'temporary'", logs.output[0])
-            self.assertIn("Zope acquisition path", logs.output[0])
             self.assertNotEqual(imported._p_oid, obj._p_oid)
             self.assertIs(imported['external'], external)
         finally:
@@ -163,6 +164,68 @@ class ZODBTests(ZODB.tests.util.TestCase):
             conn.close()
             db.close()
             other_db.close()
+
+    def testExportImportWeakReference(self):
+        db = ZODB.DB(ZODB.MappingStorage.MappingStorage())
+        conn = db.open()
+        try:
+            included = PersistentMapping({'value': 42})
+            external = PersistentMapping({'value': 23})
+            conn.root()['included'] = included
+            conn.root()['external'] = external
+            obj = PersistentMapping()
+            obj['included_ref'] = WeakRef(included)
+            obj['external_ref'] = WeakRef(external)
+            obj['another_external_ref'] = WeakRef(external)
+            obj['included'] = included
+            conn.root()['obj'] = obj
+            transaction.commit()
+
+            with tempfile.TemporaryFile(prefix="DUP") as f:
+                conn.exportFile(obj._p_oid, f)
+                f.seek(0)
+                with self.assertLogs('ZODB.ExportImport',
+                                     level='WARNING') as logs:
+                    imported = conn.importFile(f)
+                transaction.commit()
+
+            self.assertEqual(len(logs.output), 1)
+            self.assertIn("Preserving extended reference", logs.output[0])
+            self.assertIs(imported['included_ref'](), imported['included'])
+            self.assertIs(imported['external_ref'](), external)
+            self.assertIs(imported['another_external_ref'](), external)
+        finally:
+            transaction.abort()
+            conn.close()
+            db.close()
+
+    def testImportFromNonSeekableStream(self):
+        class NonSeekable(io.BytesIO):
+            def seek(self, *args):
+                raise io.UnsupportedOperation('seek')
+
+            def tell(self):
+                raise io.UnsupportedOperation('tell')
+
+        db = ZODB.DB(ZODB.MappingStorage.MappingStorage())
+        conn = db.open()
+        try:
+            target = PersistentMapping({'value': 42})
+            obj = PersistentMapping({'ref': WeakRef(target), 'target': target})
+            conn.root()['obj'] = obj
+            transaction.commit()
+
+            export = io.BytesIO()
+            conn.exportFile(obj._p_oid, export)
+            imported = conn.importFile(NonSeekable(export.getvalue()))
+            transaction.commit()
+
+            self.assertIsNot(imported['target'], target)
+            self.assertIs(imported['ref'](), imported['target'])
+        finally:
+            transaction.abort()
+            conn.close()
+            db.close()
 
     def testResetCache(self):
         # The cache size after a reset should be 0.  Note that

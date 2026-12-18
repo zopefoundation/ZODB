@@ -15,6 +15,7 @@
 
 import logging
 import os
+import shutil
 from io import BytesIO
 from tempfile import TemporaryFile
 
@@ -89,6 +90,19 @@ class ExportImport:
                 return customImporters[magic](self, f, clue)
             raise ExportError("Invalid export header")
 
+        try:
+            f.seek(f.tell())
+        except (AttributeError, OSError):
+            with TemporaryFile(prefix="IMP") as seekable:
+                seekable.write(magic)
+                shutil.copyfileobj(f, seekable)
+                seekable.seek(0)
+                return self.importFile(
+                    seekable,
+                    clue=clue,
+                    customImporters=customImporters,
+                )
+
         t = self.transaction_manager.get()
         if clue:
             t.note(clue)
@@ -113,24 +127,52 @@ class ExportImport:
         oids = {}
 
         # IMPORTANT: This code should be consistent with the code in
-        # serialize.py. It is currently out of date and doesn't handle
-        # weak references.
+        # serialize.py. Weak references whose target is part of the export
+        # are remapped like strong references. Other extended references
+        # (multi-database references and weak references to objects not
+        # included in the export) are preserved as-is and not remapped.
         source_ooid = None
+        exported_oids = self._exported_oids(f)
+        warned_records = set()
 
         def persistent_load(ooid):
             """Remap a persistent id to a new ID and create a ghost for it."""
 
-            # Extended references (weak and multi-database) point to objects
-            # that are not included in the export. Keep them unchanged rather
-            # than allocating OIDs for objects whose records aren't imported.
             if isinstance(ooid, list):
-                logger.warning(
-                    "Preserving extended reference %r in exported object "
-                    "record %r; the ZEXP does not include the target object "
-                    "or a Zope acquisition path",
-                    ooid,
-                    source_ooid,
-                )
+                if len(ooid) == 1:
+                    weak_args = ooid
+                elif len(ooid) == 2 and ooid[0] == 'w':
+                    weak_args = ooid[1]
+                else:
+                    weak_args = None
+                if weak_args is not None and len(weak_args) == 1:
+                    target_ooid = weak_args[0]
+                    if not isinstance(target_ooid, bytes):
+                        assert isinstance(target_ooid, str)
+                        target_ooid = target_ooid.encode('ascii')
+                    if target_ooid in exported_oids:
+                        if target_ooid in oids:
+                            oid = oids[target_ooid]
+                            if isinstance(oid, tuple):
+                                oid = oid[0]
+                        else:
+                            oid = self._storage.new_oid()
+                            oids[target_ooid] = oid
+                        if len(ooid) == 1:
+                            return Ghost([oid])
+                        return Ghost(['w', (oid,)])
+
+                # Cross-database and omitted weak references point outside the
+                # export. Keep them unchanged.
+                if source_ooid not in warned_records:
+                    logger.warning(
+                        "Preserving extended reference %r in exported object "
+                        "record %r; the ZEXP does not include the target "
+                        "object",
+                        ooid,
+                        source_ooid,
+                    )
+                    warned_records.add(source_ooid)
                 return Ghost(ooid)
 
             klass = None
@@ -211,6 +253,37 @@ class ExportImport:
                                         '', transaction)
             else:
                 self._storage.store(oid, None, data, '', transaction)
+
+    def _exported_oids(self, f):
+        """Return the object IDs included in an export and rewind it."""
+        position = f.tell()
+        exported_oids = set()
+        try:
+            while 1:
+                header = f.read(16)
+                if header == export_end_marker:
+                    break
+                if len(header) != 16:
+                    raise ExportError("Truncated export file")
+
+                length = u64(header[8:16])
+                data = f.read(length)
+                if len(data) != length:
+                    raise ExportError("Truncated export file")
+                exported_oids.add(header[:8])
+
+                if (b'blob' in data and
+                        isinstance(self._reader.getGhost(data), Blob)):
+                    marker = f.read(len(blob_begin_marker))
+                    if marker != blob_begin_marker:
+                        raise ValueError("No data for blob object")
+                    blob_len_data = f.read(8)
+                    if len(blob_len_data) != 8:
+                        raise ExportError("Truncated export file")
+                    f.seek(u64(blob_len_data), 1)
+        finally:
+            f.seek(position)
+        return exported_oids
 
 
 export_end_marker = b'\377' * 16
