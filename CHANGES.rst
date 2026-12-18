@@ -2,8 +2,8 @@
  Change History
 ================
 
-6.6 (unreleased)
-================
+6.5.1 (2026-12-18)
+==================
 
 - Fix handling of extended references in exported object records.
   Weak references whose target is included in the ZEXP are remapped
